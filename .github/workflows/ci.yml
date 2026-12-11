@@ -83,6 +83,12 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: git diff "origin/$BASE_REF...HEAD" -- . ':(exclude)package-lock.json' > pr.diff
 
+      - name: Déclarer le dépôt comme dossier de confiance pour Copilot
+        if: steps.pat.outputs.present == 'true'
+        run: |
+          mkdir -p "$HOME/.copilot"
+          jq -n --arg dossier "$GITHUB_WORKSPACE" '{trustedFolders: [$dossier]}' > "$HOME/.copilot/config.json"
+
       - name: Relire avec Copilot
         if: steps.pat.outputs.present == 'true'
         env:
