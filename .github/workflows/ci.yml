@@ -41,3 +41,57 @@ jobs:
             | sudo tar xz -C /usr/local/bin gitleaks
 
       - run: gitleaks git -v --no-banner --redact .
+
+  revue-ia:
+    if: github.event_name == 'pull_request'
+    needs: [qualite, secrets]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Vérifier le secret COPILOT_PAT
+        id: pat
+        env:
+          PAT_PRESENT: ${{ secrets.COPILOT_PAT != '' }}
+        run: |
+          if [ "$PAT_PRESENT" = "true" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "revue IA sautée"
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # https://github.com/actions/checkout/releases
+      - if: steps.pat.outputs.present == 'true'
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      # https://github.com/actions/setup-node/releases
+      - if: steps.pat.outputs.present == 'true'
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26
+
+      - if: steps.pat.outputs.present == 'true'
+        run: npm install -g @github/copilot
+
+      - name: Écrire le diff de la pull request
+        if: steps.pat.outputs.present == 'true'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: git diff "origin/$BASE_REF...HEAD" -- . ':(exclude)package-lock.json' > pr.diff
+
+      - name: Relire avec Copilot
+        if: steps.pat.outputs.present == 'true'
+        env:
+          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_PAT }}
+        run: copilot -p "Relis la pull request dont le diff est dans pr.diff, selon ta consigne." --agent relecteur-pr -s --no-ask-user --allow-all-tools --deny-tool=write --deny-tool=shell --max-ai-credits 30 > revue.md
+
+      - name: Publier la revue
+        if: steps.pat.outputs.present == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: gh pr comment "$PR_NUMBER" --body-file revue.md
